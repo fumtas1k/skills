@@ -51,6 +51,8 @@ python3 <skill-dir>/scripts/atcoder_fetch.py info abc478
 |---|---|
 | `start` / `end` / `duration_minutes` | 開催時刻 |
 | `result` | 順位、`rated`、`old_rating`（参加前のレート）、`performance`、`new_rating` |
+| `virtual` | バーチャル参加のときだけ出る。順位、参加人数、AC 数、最後の AC までの時間、`equivalent`（本番の順位表に当てはめた順位と、その前後のパフォーマンス） |
+| `tasks[].virtual` | バーチャル参加での `accepted`、`accepted_minute`、`wrong_before_ac`。提出していない問題は `null` |
 | `tasks[].points` / `difficulty` | 配点と、AtCoder Problems の difficulty（コンテスト直後は `null`）。サイトの表示と同じく 400 未満を正の値に補正済みで、補正前の値は `raw_difficulty` |
 | `tasks[].local.untouched` | 手元の解答が未着手（テンプレートのまま・空・入力を読んでいない）か |
 | `tasks[].local.own_lines` | テンプレート以外の行数 |
@@ -126,7 +128,13 @@ difficulty が低い問題でも、本人の解法と公式の解法が違うこ
   提出履歴がなくてもそのとおりに扱う。
 - **`untouched` は目安**である。`false` でも `own_lines` が数行なら、自分で中身を見て判断する。
 - **`result.rated` が false** なら「unrated 参加」と書き、パフォーマンスとレート変化は書かない。
-- **提出がすべてコンテスト終了後**（バーチャル参加や後日の練習）のときは、AC 時刻とペナルティの
+- **`virtual` がある**ならバーチャル参加で、AC 時刻・不正解・時間の使い方は `tasks[].virtual` を使って
+  本番と同じように書く。バーチャルの時間内に通せず後から AC した問題は「終了後に AC」とする。
+  結果の行は「4 完（A〜D、57.6 分） / バーチャル 37 位（バーチャル参加 155 人中） /
+  unrated 参加（バーチャル）」の形にする。バーチャルの順位は後から参加した人で動くので、
+  「2026-12-27 時点」のように取得日も添える。パフォーマンスとレート変化は出ないので「未確定」とは
+  書かず、`equivalent` を「相当」と付けて目安として添える。
+- **`virtual` がなく、提出がすべてコンテスト終了後**（後日の練習）のときは、AC 時刻とペナルティの
   欄を省き、時間の使い方も論じない。
 
 **提出履歴がないとき**（ID が未設定、または AtCoder Problems に未反映）は、次の 2 つから推定する。

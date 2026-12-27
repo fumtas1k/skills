@@ -17,6 +17,7 @@ AtCoder へのアクセスは 1 回で済む。
 提出履歴は AtCoder Problems の API から取る。API が使えないか未反映のとき、および
 順位が未確定のときは、oj（online-judge-tools）のログインセッションで AtCoder 本体の
 「自分の提出」と順位表を読む（読み取りのみ。cookie.jar は書き換えない）。
+本番の順位表に本人がいないときは、同じ方法でバーチャル参加の順位表も読む。
 """
 import argparse
 import gzip
@@ -382,15 +383,60 @@ def fetch_submissions_atcoder(user, contest_id, errors):
     return subs
 
 
-def fetch_provisional_result(user, contest_id, errors):
-    """結果が未確定のあいだ、順位表から暫定の順位を取る（oj のセッションを使う）。"""
-    url = f"{BASE}/contests/{contest_id}/standings/json"
+def fetch_standings(contest_id, path, errors):
+    """AtCoder 本体の順位表の行を返す（oj のセッションを使う）。取れなければ None。"""
+    url = f"{BASE}/contests/{contest_id}/{path}"
     try:
-        rows = json.loads(fetch_logged_in(url, ttl=1800)).get("StandingsData", [])
+        # バーチャル参加の直後に読むことがあるので、キャッシュは短めにする
+        return json.loads(fetch_logged_in(url, ttl=600)).get("StandingsData") or []
     except (*FETCH_ERRORS, ValueError) as e:
         errors.append(f"順位表（AtCoder 本体）: {e} ({url})")
         return None
-    for r in rows:
+
+
+def standings_key(total):
+    """順位の比較に使うキー（小さいほど上位）。不正解 1 回は 5 分として扱う。"""
+    return (-total["Score"], total["Elapsed"] + total["Penalty"] * 5 * 60 * 10**9)
+
+
+def fetch_virtual_result(user, contest_id, official_results, errors):
+    """バーチャル参加の成績と、本番の順位表に当てはめたときの目安を返す。参加していなければ None。"""
+    rows = fetch_standings(contest_id, "standings/virtual/json", errors)
+    mine = next((r for r in rows or [] if r.get("UserScreenName") == user), None)
+    if not mine:
+        return None
+    total = mine["TotalResult"]
+    minutes = lambda ns: round(ns / 6e10, 1)
+    tasks = {}
+    for task_id, t in mine["TaskResults"].items():
+        ac = t["Score"] > 0
+        tasks[task_id] = {
+            "accepted": ac, "accepted_minute": minutes(t["Elapsed"]) if ac else None,
+            # 未 AC の問題では Penalty が 0 のままなので、提出数を不正解数とみなす
+            "wrong_before_ac": t["Penalty"] if ac else t["Count"],
+        }
+    result = {
+        "place": mine["Rank"], "participants": len(rows),
+        "accepted": sum(t["accepted"] for t in tasks.values()),
+        "elapsed_minutes": minutes(total["Elapsed"]), "penalty": total["Penalty"],
+        "rated": False, "current_rating": mine.get("Rating"), "equivalent": None,
+    }
+    official = [r["TotalResult"] for r in fetch_standings(contest_id, "standings/json", errors) or []
+                if r["TotalResult"]["Count"] > 0]
+    if official:
+        place = 1 + sum(standings_key(t) < standings_key(total) for t in official)
+        near = [r["Performance"] for r in official_results
+                if r.get("IsRated") and abs(r["Place"] - place) <= 10]
+        result["equivalent"] = {
+            "place": place, "participants": len(official),
+            "performance_min": min(near, default=None), "performance_max": max(near, default=None),
+        }
+    return result, tasks
+
+
+def fetch_provisional_result(user, contest_id, errors):
+    """結果が未確定のあいだ、順位表から暫定の順位を取る（oj のセッションを使う）。"""
+    for r in fetch_standings(contest_id, "standings/json", errors) or []:
         if r.get("UserScreenName") == user:
             return {
                 "place": r.get("Rank"), "rated": r.get("IsRated"),
@@ -463,17 +509,24 @@ def cmd_info(args):
     if tasks and not (root / cid).is_dir():
         notes.append(f"手元に {cid}/ がない（探した場所: {root}）。解答ファイルの状態は取得していない。")
 
-    subs_by_task = {}
+    subs_by_task, virtual_tasks = {}, {}
     if user:
         res = try_fetch(f"{BASE}/contests/{cid}/results/json", errors, "順位表", ttl=1800)
-        mine = [r for r in json.loads(res) if r.get("UserScreenName") == user] if res else []
+        results = json.loads(res) if res else []
+        mine = [r for r in results if r.get("UserScreenName") == user]
         if not mine:
             provisional = fetch_provisional_result(user, cid, errors)
             if provisional:
                 out["result"] = provisional
                 notes.append("順位は順位表からの暫定値（結果が未確定）。パフォーマンスとレート変化はまだ出ていない。")
-            elif res:
-                notes.append(f"順位表に {user} がいない（コンテスト中は不参加、結果が未確定、ID 違いのいずれか）。")
+            else:
+                virtual = fetch_virtual_result(user, cid, results, errors)
+                if virtual:
+                    out["virtual"], virtual_tasks = virtual
+                    notes.append("バーチャル参加。順位と AC 時刻は virtual と tasks[].virtual にある"
+                                 "（submissions の minute は本番の開始からの分なので使わない）。")
+            if res and not provisional and not virtual_tasks:
+                notes.append(f"本番とバーチャルの順位表に {user} がいない（コンテスト中は不参加、結果が未確定、ID 違いのいずれか）。")
         if res:
             if mine:
                 r = mine[0]
@@ -502,8 +555,9 @@ def cmd_info(args):
                 elif not subs:
                     notes.append(f"{user} のこのコンテストへの提出は 0 件。")
                 elif not any(t["during_contest"] for t in subs_by_task.values()):
-                    notes.append("提出はすべてコンテスト終了後（バーチャル参加か後日の練習）。"
-                                 "AC 時刻とペナルティは本番のものではない。")
+                    if not virtual_tasks:
+                        notes.append("提出はすべてコンテスト終了後（後日の練習）。"
+                                     "AC 時刻とペナルティは本番のものではない。")
     else:
         notes.append("AtCoder ID が未設定。順位・パフォーマンス・提出履歴は取得していない。"
                      "本人に ID を聞き、`atcoder_fetch.py set-user <ID>` で保存してから info を取り直す。")
@@ -521,6 +575,7 @@ def cmd_info(args):
             "difficulty_is_experimental": model.get("is_experimental"),
             "local": local.get(task_id),
             "submissions": subs_by_task.get(task_id),
+            "virtual": virtual_tasks.get(task_id),
             "editorials": info["editorials"],
         })
     if tasks and all(t["difficulty"] is None for t in out["tasks"]):
