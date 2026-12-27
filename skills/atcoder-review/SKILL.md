@@ -59,7 +59,7 @@ python3 <skill-dir>/scripts/atcoder_fetch.py info abc478
 | `tasks[].local.modified_minute` / `modified_after_end` | ファイルの最終更新が開始から何分後か、終了後か |
 | `tasks[].local.header` / `test_command` | 既存のヘッダータグ、サンプルを流すコマンド |
 | `tasks[].submissions` | コンテスト中/後の提出、`accepted_minute`、`wrong_before_ac`（AC 前の不正解数。未 AC なら不正解の総数） |
-| `tasks[].editorials` | 問題ごとの解説（`official`、`lang`、`video`、`pdf`、URL） |
+| `tasks[].editorials` | 問題ごとの解説（`official`、`ai`、`author`、`lang`、`video`、`pdf`、URL） |
 | `contest_editorials` | コンテスト全体の解説（古いコンテストは公式解説がここの PDF だけ） |
 | `notes` / `errors` | 取れなかった情報とその理由 |
 
@@ -85,6 +85,9 @@ python3 <skill-dir>/scripts/atcoder_fetch.py editorial https://atcoder.jp/contes
 ```
 
 解説は `official: true` かつ `lang: "ja"` で、`video` でも `pdf` でもないものを基本にする。
+その中に `ai: true`（題名が「AI解説」）と人が書いたものの両方があれば、**人が書いたほうを先に読む**。
+AI 解説はコードだけのこともあるので補助に使う。AI 解説しかなければそれを読み、出典を「公式の AI 解説」と書く。
+ユーザ解説と呼ぶのは `official: false` のものだけにする。
 ユーザ解説は別解を探すときに読む。外部ブログと PDF は WebFetch か Read で読む。動画は読めないので
 URL を案内するだけにする。問題文の `[図: URL]` は図があった場所で、必要なら Read で画像を見る。
 

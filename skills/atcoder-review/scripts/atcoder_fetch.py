@@ -196,9 +196,11 @@ def parse_editorial_list(block):
         elif href.startswith("/"):
             href = BASE + href
         author = re.search(r'href="/users/([^"]+)"', body)
+        title = re.sub(r"<[^>]+>", "", a.group(2)).strip()
         eds.append({
             "official": "公式" in body.split("<a", 1)[0],
-            "title": re.sub(r"<[^>]+>", "", a.group(2)).strip(),
+            "ai": title.startswith("AI解説"),
+            "title": title,
             "url": href,
             "author": author.group(1) if author else None,
             "lang": "en" if "lang-other" in attrs else "ja",
@@ -216,9 +218,12 @@ def parse_editorial_index(page):
         result["start"], result["end"] = times[0], times[1]
     for part in re.split(r"<h3>", page)[1:]:
         block = part.split("</ul>")[0]
-        m = re.match(r"\s*(\S+) - (.*?)\s*<a class=\"small\" href=\"/contests/[^/]+/tasks/([^\"]+)\"", part, re.S)
-        if m:
-            result["tasks"][m.group(3)] = {
+        # 見出しは「<a href="…/tasks/ID">A - 題名</a>」。以前は「A - 題名 <a class="small" href="…">」だった
+        heading = part.split("</h3>")[0]
+        link = re.search(r'href="/contests/[^/"]+/tasks/([^"/?]+)"', heading)
+        m = re.match(r"\s*(\S+) - (.*?)\s*$", re.sub(r"<[^>]+>", "", heading), re.S)
+        if link and m:
+            result["tasks"][link.group(1)] = {
                 "label": m.group(1), "title": html.unescape(m.group(2)),
                 "editorials": parse_editorial_list(block),
             }
